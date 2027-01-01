@@ -5,10 +5,9 @@ import app as a
 class Event(unittest.TestCase):
     def test_event(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(a,'DB',folder+'/test.sqlite'), patch.dict(a.os.environ,{'OPENAI_API_KEY':'test'}):
-            code=a.app.test_cli_runner().invoke(args=['codes','1']).output.strip()
-            client=a.app.test_client(); h={'X-Event-Code':code}
-            self.assertEqual(client.get('/').status_code,200)
-            self.assertEqual(client.get('/api/quota').status_code,401)
+            client=a.app.test_client(); h={}
+            client.get('/').close()
+            self.assertEqual(client.get('/api/quota').json['left'],3)
             self.assertEqual(client.post('/api/scene',json={'text':'인천에서 항공 프로젝트를 하고 싶어요'}).json['scene'],1)
             self.assertEqual(client.post('/api/generate',headers=h,json={'scene':1,'share':True,'prompt':'override'}).status_code,400)
             with patch.object(a.requests,'post',side_effect=a.requests.Timeout):
@@ -19,8 +18,8 @@ class Event(unittest.TestCase):
                 for _ in range(3):
                     resp=client.post('/api/generate',headers=h,json={'scene':1,'share':True}); self.assertEqual(resp.status_code,200)
                 ident=resp.json['id']; fresh=a.app.test_client()
-                self.assertEqual(fresh.post('/api/generate',headers=h,json={'scene':1,'share':True}).status_code,429)
-                self.assertEqual(fresh.get('/api/image/'+ident).status_code,401)
+                self.assertEqual(client.post('/api/generate',headers=h,json={'scene':1,'share':True}).status_code,429)
+                self.assertEqual(fresh.get('/api/image/'+ident).status_code,404)
                 self.assertEqual(client.get('/api/image/'+ident,headers=h).status_code,200)
                 self.assertEqual(fresh.get('/api/gallery').json,[])
                 self.assertEqual(a.app.test_cli_runner().invoke(args=['decide',ident,'public']).exit_code,0)
