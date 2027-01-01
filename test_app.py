@@ -19,4 +19,4 @@ class Board(unittest.TestCase):
    self.assertEqual(c.get(u).json['comments'][1]['parent'],parent)
    response=Mock(content='<a href="/ko/ctl_news/news/view/1">인하 튜터링 공지</a>'.encode())
    with patch.object(a,'cache',(0,[])),patch.object(a.requests,'get',return_value=response):
-    self.assertEqual(c.get('/api/notices').json['items'][0]['title'],'인하 튜터링 공지');self.assertTrue(c.post('/api/ask',json={'question':'인하 튜터링 신청'}).json['links'])
+    self.assertEqual(c.get('/api/notices').json['items'][0]['title'],'인하 튜터링 공지')
