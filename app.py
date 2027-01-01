@@ -123,22 +123,6 @@ def comment(i):
         c.execute('INSERT INTO replies(post,parent,nick,body,state) VALUES (?,?,?,?,?)',(i,p,nick,body,status))
     return jsonify(state=status),201
 
-FAQ=[('센터 CTL 역사 설립 교수 학습 역할','인하대 CTL은 교수법·학습법 연구와 대학 현장 지원을 통해 학생의 학습과 교수자의 수업 개선을 돕습니다.','센터 설립 목적','https://ctlt.inha.ac.kr/ko/ctl_introduction'),('튜터링 튜터 튜티 글로벌 동동 스터디 멘토링 학습법 워크숍 장학금 학습지원','공식 학습지원 안내에서 인하 튜터링, 학습공동체, 멘토링, 학습법 워크숍 등 프로그램별 대상과 참여 방법을 확인할 수 있습니다.','공식 학습지원 프로그램 소개','https://ctlt.inha.ac.kr/ko/ctl_news/news/view/10580'),('교수법 교수지원 수업설계 워크숍 교수역량 교육개선','센터 홈페이지에서 교수역량진단과 교수학습지원 프로그램 공지를 확인할 수 있습니다.','인하대 CTL 공식 홈페이지',HOME)]
-@app.post('/api/ask')
-def ask():
-    q=data().get('question');q=q.strip() if isinstance(q,str) else ''
-    if not 2<=len(q)<=160:abort(400,'질문을 2~160자로 입력해 주세요.')
-    q=q.casefold();generic={'센터','교수','학습','역할','워크숍','장학금','CTL'.lower()};specific=set(re.findall(r'[가-힣a-z0-9]{2,}',q))-{'신청','일정','알려줘','프로그램','있나요','어떻게','공지','최신','언제','모집','무엇','뭐예요'}
-    try: current=notices().get_json()['items'] if specific or any(w in q for w in ('공지','최신','모집')) else []
-    except (RuntimeError,ValueError):current=[]
-    matches=[{**x,'score':sum(len(w) for w in specific if w in x['title'].casefold())} for x in current]
-    matches=sorted((x for x in matches if x['score']),key=lambda x:-x['score'])[:3]
-    if not matches and not specific and any(w in q for w in ('공지','최신','모집')):matches=current[:3]
-    ranked=sorted(((sum(1 if t in generic else len(t) for t in tags.casefold().split() if t in q), answer,title,url) for tags,answer,title,url in FAQ),reverse=True)
-    score,answer,title,url=ranked[0];links=([{'title':title,'url':url}] if score else [])+[{k:x[k] for k in ('title','url')} for x in matches]
-    if any(w in q for w in ('신청','언제','기간','자격','마감','금액','연락처')):answer='현재 일정·신청 조건을 이 답변에서 확정할 수 없습니다. 아래 공식 원문에서 확인해 주세요.'
-    elif not score:answer='질문과 관련된 공식 공지입니다.' if matches else '확인된 공식 자료에서 답을 찾지 못했습니다. 프로그램 이름을 넣어 다시 물어보거나 공식 사이트에서 확인해 주세요.'
-    return jsonify(answer=answer,links=links or [{'title':'공식 CTL 홈페이지','url':HOME}])
 @app.cli.command('moderate')
 @click.argument('kind',type=click.Choice(['post','comment']))
 @click.argument('ident',type=int)
