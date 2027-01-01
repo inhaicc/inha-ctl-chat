@@ -24,12 +24,18 @@ def db():
     finally: c.close()
 def digest(code): return hashlib.sha256(code.encode()).hexdigest()
 def owner():
-    code=request.headers.get('X-Event-Code','').strip().upper()
-    if not re.fullmatch('[A-F0-9]{16}',code): abort(401)
-    key=digest(code)
-    with db() as c:
-        if not c.execute('SELECT 1 FROM passes WHERE id=?',(key,)).fetchone(): abort(401)
-    return key
+    return digest(request.environ['ctl.visitor'])
+@app.before_request
+def visitor():
+    if request.path not in ('/api/quota','/api/generate','/api/notes') and not request.path.startswith('/api/image/'):
+        return
+    token=request.cookies.get('ctl_visitor','')
+    if not re.fullmatch('[a-f0-9]{48}',token):
+        token=secrets.token_hex(24)
+        request.environ['ctl.new_visitor']=token
+    request.environ['ctl.visitor']=token
+    if request.path in ('/api/quota','/api/generate','/api/notes'):
+        with db() as c: c.execute('INSERT OR IGNORE INTO passes(id) VALUES (?)',(digest(token),))
 def payload():
     if not request.is_json: abort(415)
     data=request.get_json()
@@ -46,9 +52,11 @@ def text(data, maxlen):
 @app.errorhandler(415)
 @app.errorhandler(429)
 @app.errorhandler(503)
-def err(e): return jsonify(error={400:'입력 내용을 확인해 주세요.',401:'행사 참여 코드를 확인해 주세요.',429:'이 참여 코드의 이용 한도에 도달했습니다.',503:'지금은 이미지 생성이 어렵습니다. 잠시 뒤 다시 시도해 주세요.'}.get(e.code,'요청을 처리할 수 없습니다.')),e.code
+def err(e): return jsonify(error={400:'입력 내용을 확인해 주세요.',401:'내 이미지에 접근할 수 없습니다.',429:'이 브라우저의 이용 한도에 도달했습니다.',503:'지금은 이미지 생성이 어렵습니다. 잠시 뒤 다시 시도해 주세요.'}.get(e.code,'요청을 처리할 수 없습니다.')),e.code
 @app.after_request
 def headers(r):
+    if request.environ.get('ctl.new_visitor'):
+        r.set_cookie('ctl_visitor',request.environ['ctl.new_visitor'],max_age=86400*30,httponly=True,samesite='Lax',secure=os.environ.get('CTL_SECURE_COOKIE','1')!='0')
     r.headers['X-Content-Type-Options']='nosniff'
     r.headers['Referrer-Policy']='no-referrer'
     r.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
@@ -66,7 +74,7 @@ def scene():
     s=text(payload(),300).lower()
     hits=[sum(word.lower() in s for word in terms.split(',')) for _,terms,_ in SCENES]
     i=max(range(len(hits)),key=hits.__getitem__) if any(hits) else None
-    return jsonify(scene=i,reply=(f'“{SCENES[i][0]}” 장면으로 상상해 볼 수 있겠어요. 아래에서 이미지 테마를 확인하거나 바꿔 보세요.' if i is not None else '어떤 배움의 장면을 상상하나요? 예를 들어 인천 지역과 함께하는 프로젝트, AI 튜터, 모두가 함께 배우는 수업을 적어 보세요. 아래에서 테마를 직접 고를 수도 있어요.'))
+    return jsonify(scene=i,reply=(f'“{SCENES[i][0]}” 장면으로 상상해 볼 수 있겠어요. 아래에서 이미지 테마를 확인하거나 바꿔 보세요.' if i is not None else '30년 뒤 CTL은 어떤 곳이 되어 있을까요? 예를 들어 인천 지역과 함께하는 프로젝트, AI 튜터, 모두가 함께 배우는 수업을 적어 보세요. 아래에서 테마를 직접 고를 수도 있어요.'))
 @app.post('/api/generate')
 def generate():
     key=owner(); d=payload(); i=d.get('scene')
@@ -77,7 +85,7 @@ def generate():
         if not c.execute('UPDATE passes SET used=used+1 WHERE id=? AND used<3',(key,)).rowcount: abort(429)
     ident=secrets.token_hex(16)
     try:
-        result=requests.post('https://api.openai.com/v1/images/generations',headers={'Authorization':'Bearer '+token},json={'model':os.environ.get('IMAGE_MODEL','gpt-image-1'),'size':'1024x1024','quality':'low','n':1,'moderation':'auto','prompt':'Create a positive fictional editorial photograph of the future of Inha University in Incheon, South Korea: '+SCENES[i][2]+'. Adult fictional university students, navy and sky blue accents, no text, no official logo, no identifiable real persons.'},timeout=(8,105))
+        result=requests.post('https://api.openai.com/v1/images/generations',headers={'Authorization':'Bearer '+token},json={'model':os.environ.get('IMAGE_MODEL','gpt-image-1'),'size':'1024x1024','quality':'low','n':1,'moderation':'auto','prompt':'Create a positive fictional editorial photograph of the future Center for Teaching and Learning (CTL) at Inha University in Incheon, South Korea: '+SCENES[i][2]+'. Adult fictional university students, navy and sky blue accents, no text, no official logo, no identifiable real persons.'},timeout=(8,105))
         result.raise_for_status()
         image=base64.b64decode(result.json()['data'][0]['b64_json'],validate=True)
         if not image.startswith(b'\x89PNG\r\n\x1a\n') or len(image)>12_000_000: raise ValueError('invalid image')
@@ -121,14 +129,6 @@ def notices():
         if not items: raise ValueError('No notices found')
         cache=(now,list(items.values())[:12]); return jsonify(items=cache[1],stale=False)
     except (requests.RequestException,ValueError): return jsonify(items=cache[1],stale=True)
-@app.cli.command('codes')
-@click.argument('count',type=click.IntRange(1,10000))
-def codes(count):
-    output=[]
-    with db() as c:
-        for _ in range(count):
-            code=secrets.token_hex(8).upper(); c.execute('INSERT INTO passes(id) VALUES (?)',(digest(code),)); output.append(code)
-    click.echo('\n'.join(output))
 @app.cli.command('queue')
 def queue():
     with db() as c:
